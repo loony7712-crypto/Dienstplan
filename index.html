@@ -137,7 +137,7 @@ const person = id => D.personen.find(p => p.id === id);
 const kollege = () => !!D && D.rolle === "kollege";
 // Spec 005: festes Auto (Kennzeichen) je Tour, steht in den Einstellungen
 const auto = t => ((D.einstellungen.autos || {})[t] || "").trim();
-const VERSION = 9;
+const VERSION = 10;
 // Ausgeschiedene Personen (p.bis = "JJJJ-MM") erscheinen nur bis zu diesem Monat
 const aktiv = (p, y, m) => !p.bis || (y + "-" + pad(m + 1)) <= p.bis;
 const leute = (y, m) => D.personen.filter(p => aktiv(p, y, m));
@@ -406,7 +406,8 @@ function menue() {
     ${(() => { try { return localStorage.getItem(SPEICHER + "-vor-laden") ? `<button data-m="zurueck">⏪ Stand vor dem Laden zurückholen</button>` : ""; } catch (e) { return ""; } })()}
     ${kollege() ? "" : `<button data-m="einst">⚙ Einstellungen (Namen, Stunden, Urlaubstage)</button>`}
     <button data-m="ich">👤 Ich bin: ${esc(D.ich || "noch nicht eingetragen")}</button>
-    <button data-m="anl">❔ Anleitung</button></div>
+    <button data-m="anl">❔ Anleitung</button>
+    ${CAP() ? `<button data-m="update">⬆ App aktualisieren</button>` : ""}</div>
     <p class="klein">Stand: ${D.letzteAenderung ? new Date(D.letzteAenderung).toLocaleString("de-DE") : "–"} · Letzte Sicherung: ${D.letzteSicherung ? new Date(D.letzteSicherung).toLocaleString("de-DE") : "noch keine"}${kollege() ? " · Namen und Stunden pflegt der Planer." : ""} · App-Version ${VERSION}</p>`, (el, zu) => {
     el.querySelector("[data-x]").onclick = zu;
     el.querySelectorAll("[data-m]").forEach(b => b.onclick = () => { const m = b.dataset.m; el.parentElement.remove();
@@ -415,12 +416,26 @@ function menue() {
       else if (m === "senden") { zeichnen(); planSenden(); } else if (m === "autos") autosDialog();
       else if (m === "zurueck") { zeichnen(); if (confirm("Den Stand von vor dem letzten Laden einer Datei zurückholen? Der jetzige Plan wird dadurch ersetzt.")) {
         const alt = localStorage.getItem(SPEICHER + "-vor-laden"); merken(); localStorage.setItem(SPEICHER + "-vor-laden", JSON.stringify(D)); D = JSON.parse(alt); _speichern(); grenzen(); zeichnen(true); toast("Früherer Stand zurückgeholt."); } } else if (m === "ich") { zeichnen(); werBinIch(true); }
+      else if (m === "update") { const P = CAP(); if (P && P.Browser) P.Browser.open({ url: APK_URL }); else toast("Im Browser bist du immer auf dem neuesten Stand."); }
       else if (m === "anl") location.href = "anleitung.html"; });
   });
 }
 
 /* ---------- Teilen ---------- */
+/* In der APK (Capacitor) die nativen Android-Funktionen nutzen; im Browser bleibt alles wie bisher */
+const CAP = () => { try { return (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) ? window.Capacitor.Plugins : null; } catch (e) { return null; } };
+const APK_URL = "http://192.168.0.13:8081/Dienstplan.apk";
+const blobBase64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
+async function nativeDateiTeilen(blob, name, titel) {
+  const P = CAP(); const b64 = await blobBase64(blob);
+  await P.Filesystem.writeFile({ path: name, data: b64, directory: "CACHE" });
+  const { uri } = await P.Filesystem.getUri({ path: name, directory: "CACHE" });
+  await P.Share.share({ title: titel, files: [uri] });
+}
 async function teilenDatei(blob, name, titel) {
+  const P = CAP();
+  if (P) { try { await nativeDateiTeilen(blob, name, titel); return "geteilt"; }
+    catch (e) { const m = String(e && (e.message || e)); if (/cancel|abort/i.test(m)) return "abgebrochen"; toast("Teilen hat nicht geklappt: " + m); return "abgebrochen"; } }
   const file = new File([blob], name, { type: blob.type });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title: titel }); return "geteilt"; } catch (e) { if (e.name === "AbortError") return "abgebrochen"; }
@@ -475,6 +490,8 @@ function planText(tage, titel) {
 }
 async function textTeilen() {
   const a = teilAuswahl(), t = planText(a.tage, a.titel);
+  const P = CAP();
+  if (P) { try { await P.Share.share({ text: t }); } catch (e) { const m = String(e && (e.message || e)); if (!/cancel|abort/i.test(m)) toast("Teilen hat nicht geklappt: " + m); } return; }
   if (navigator.share) { try { await navigator.share({ text: t }); return; } catch (e) { if (e.name === "AbortError") return; } }
   location.href = "https://wa.me/?text=" + encodeURIComponent(t);
 }
