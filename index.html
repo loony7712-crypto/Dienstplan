@@ -66,10 +66,8 @@ th small.kz{display:block;font-size:11px;font-weight:700;color:var(--ink);letter
 .menue{display:flex;flex-direction:column;gap:8px}.menue button{text-align:left}
 .status{font-size:15px;border-radius:10px;padding:8px 10px;margin:4px 0 10px}
 .reiter.fuenf{gap:4px}.reiter.fuenf button{font-size:13.5px;padding:4px 0;min-width:0}
-.um{background:var(--card);border-radius:10px;padding:8px 10px;margin-bottom:6px}.um h4{margin:0;font-size:16px;display:flex;justify-content:space-between;gap:8px}.um.heute{box-shadow:inset 4px 0 0 var(--acc)}
-.uz{display:flex;align-items:center;gap:6px;width:100%;min-height:44px;padding:2px 0;border:0;background:none;text-align:left}.uz>span{flex:0 0 72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
-.uz>div{position:relative;flex:1;height:28px;background:var(--bg);border-radius:6px}.uz.skala{min-height:18px;font-size:11px;color:var(--mut)}.uz.skala>div{height:15px;background:none}
-.uz i{position:absolute;top:0;bottom:0;border-radius:6px;border:1px solid rgba(0,0,0,.2);font:600 12px/26px Arial,sans-serif;text-align:center;white-space:nowrap;overflow:hidden;color:var(--ink)}.uz.skala b{position:absolute;transform:translateX(-50%);font-weight:500}
+.ul{background:var(--card);border-radius:10px;padding:8px 10px;margin-bottom:6px}.ul button{min-height:44px;padding:4px 10px;margin:6px 6px 0 0;font-size:15px}
+tr.doppelurlaub td.dat{background:var(--gelbbg);color:var(--gelb)}
 .ug{color:var(--gelb);background:var(--gelbbg);border-radius:8px;padding:5px 8px;font-size:14px;margin-top:4px}
 .leer{text-align:center;padding:40px 16px}.leer button{margin-top:12px;width:100%}
 #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#1d2733;color:#fff;padding:10px 16px;border-radius:12px;z-index:200;font-size:15px;display:none;max-width:90%}
@@ -148,7 +146,7 @@ const person = id => D.personen.find(p => p.id === id);
 const kollege = () => !!D && D.rolle === "kollege";
 // Spec 005: festes Auto (Kennzeichen) je Tour, steht in den Einstellungen
 const auto = t => ((D.einstellungen.autos || {})[t] || "").trim();
-const VERSION = 12;
+const VERSION = 14;
 // Fahrer sind von p.ab bis p.bis dabei (beides "JJJJ-MM" und freiwillig), immer für ganze Monate
 const aktiv = (p, y, m) => { const k = y + "-" + pad(m + 1); return (!p.ab || k >= p.ab) && (!p.bis || k <= p.bis); };
 const beendet = p => !!p.bis && p.bis < iso(new Date()).slice(0, 7);
@@ -258,80 +256,23 @@ function urlaubMonate(y) {
     return { name, m, tage, zeilen, zusammen: gleichzeitig(naechte(erster, letzter)) }; }).filter(x => y + "-" + pad(x.m + 1) >= planAb());
 }
 const SKALA = [1, 5, 10, 15, 20, 25, 30];
-function urlaubSeite(y) {
-  const h = iso(new Date()).slice(0, 7), art = kollege() ? "div" : "button"; let t = "";
-  if (!kollege()) t += `<div class="um">${leuteImJahr(y).map(p => { const u = urlaubJahr(p, y);
-    return `<div class="uz" style="min-height:32px"><span><i class="punkt" style="position:static;background:${farbe(p)}"></i>${esc(p.ruf)}</span><span class="klein" style="flex:1">${u.rest === null ? "" : (u.rest + u.genommen) + " Tage · "}${u.genommen} eingetragen${u.rest === null ? " · Urlaubstage fehlen" : " · " + u.rest + " frei"}</span></div>`; }).join("")}</div>
-    <button class="haupt" id="uNeu" style="width:100%;margin-bottom:8px">＋ Urlaub</button>`;
-  for (const x of urlaubMonate(y)) {
-    const pos = (von, bis) => `left:${(von - 1) / x.tage * 100}%;width:${(bis - von + 1) / x.tage * 100}%`;
-    t += `<div class="um ${y + "-" + pad(x.m + 1) === h ? "heute" : ""}"><h4>${x.name}${x.zeilen.length ? "" : `<span class="klein" style="font-weight:400">kein Urlaub</span>`}</h4>`;
-    if (x.zeilen.length) t += `<div class="uz skala"><span></span><div>${SKALA.filter(s => s <= x.tage).map(s => `<b style="left:${(s - .5) / x.tage * 100}%">${s}</b>`).join("")}</div></div>`;
-    for (const z of x.zeilen) t += `<${art} class="uz" data-u="${esc(z.p.id)}" data-m="${x.m}" aria-label="${esc(z.p.ruf + " Urlaub " + z.teile.map(e => spanne(e.b.a, e.b.b)).join(", "))}"><span>${esc(z.p.ruf)}</span><div>${z.teile.map(e => `<i style="${pos(e.von, e.bis)};background:${farbe(z.p)}">${e.bis - e.von >= 5 ? e.von + ".–" + e.bis + "." : ""}</i>`).join("")}</div></${art}>`;
-    t += x.zusammen.map(g => `<div class="ug">⚠ ${spanne(g.a, g.b)} ${esc(g.k)} gleichzeitig</div>`).join("") + `</div>`;
+// Nur Übersicht, eingetragen wird im Dienstplan. Monatskalender wie bei den Touren: jeder Tag eine Zeile, jede Person eine Spalte; darunter das ganze Jahr zum Hinspringen
+function urlaubSeite(y, m) {
+  const lp = leute(y, m), tage = tageImMonat(y, m), heute = iso(new Date()), plant = !kollege(), bl = new Map(leuteImJahr(y).map(p => [p, urlaubImJahr(p, y)]));
+  let t = tabelleAuf(lp.length) + `<thead><tr><th style="width:80px">Tag</th>${lp.map(p => `<th><span class="pname" style="background:${farbe(p)}">${esc(p.ruf)}</span></th>`).join("")}</tr></thead><tbody>`;
+  for (const d of tage) {
+    const f = feiertag(d), dn = dienstnacht(d), weg = lp.map(p => bl.get(p).findIndex(b => b.a <= d && b.b >= d));
+    t += `<tr class="zeile ${iso(d) === heute ? "heute" : ""} ${!dn ? (f ? "fei" : "frei") : weg.filter(i => i >= 0).length > 1 ? "doppelurlaub" : ""}"><td class="dat">${WT[d.getDay()]} ${kurzDat(d)}${f ? `<small>${esc(f)}</small>` : ""}</td>`
+      + lp.map((p, i) => { const u = weg[i] >= 0;
+        return `<td class="c ${u ? "" : "keine"}" ${u ? `style="background:${farbe(p)};color:var(--ink)"` : ""}>${dn ? (u ? "Urlaub" : "–") : ""}</td>`; }).join("") + `</tr>`;
   }
-  return t + (kollege() ? "" : `<p class="klein">Tippe auf einen Urlaub, um ihn zu ändern oder zurückzunehmen.</p>`);
+  t += `</tbody></table></div>` + gleichzeitig(naechte(tage[0], tage[tage.length - 1])).map(g => `<div class="ug">⚠ ${spanne(g.a, g.b)} ${esc(g.k)} gleichzeitig</div>`).join("");
+  if (plant) t += `<p class="klein">Nur zum Ansehen. Urlaub trägst du im Dienstplan mit U ein, mehrere Tage auf einmal über ☰ → „Zeitraum eintragen“.</p>`;
+  return t + `<h3>Das ganze Jahr ${y}</h3>` + [...bl].map(([p, l]) => { const u = plant && urlaubJahr(p, y);
+    return `<div class="ul"><i class="punkt" style="background:${farbe(p)}"></i><b>${esc(p.ruf)}</b>${u ? ` <span class="klein">${u.rest === null ? "" : (u.rest + u.genommen) + " Tage · "}${u.genommen} eingetragen${u.rest === null ? " · Urlaubstage fehlen" : " · " + u.rest + " frei"}</span>` : ""}<div>${l.map(b => `<button data-zu="${iso(b.a.getFullYear() < y ? new Date(y, 0, 1) : b.a)}">${spanne(b.a, b.b)}</button>`).join("") || `<span class="klein">kein Urlaub</span>`}</div></div>`; }).join("");
 }
 function urlaubBinden() {
-  $("#uNeu").onclick = () => urlaubDialog();
-  const monate = urlaubMonate(jahr);
-  document.querySelectorAll("button[data-u]").forEach(b => b.onclick = ev => {
-    const x = monate.find(m => m.m === +b.dataset.m), teile = x.zeilen.find(z => z.p.id === b.dataset.u).teile, r = b.querySelector("div").getBoundingClientRect();
-    // Kurze Balken trifft man schlecht: es zählt der Urlaub, der dem Finger am nächsten ist
-    const tag = (ev.clientX - r.left) / r.width * x.tage + .5, weg = e => Math.max(e.von - tag, tag - e.bis, 0);
-    urlaubDialog(b.dataset.u, teile.reduce((a, e) => weg(e) < weg(a) ? e : a).b); });
-}
-// Was sich im Plan ändert: neuer Zeitraum bekommt U (K bleibt), vom bisherigen Urlaub (alt) wird der Rest leer
-function urlaubAenderungen(p, von, bis, alt) {
-  const r = { setzen: [], tage: 0, dienste: 0, krank: 0, nichtDabei: 0 };
-  if (von) for (const d of naechte(von, bis)) {
-    if (!aktiv(p, d.getFullYear(), d.getMonth())) { r.nichtDabei++; continue; }
-    const c = eintrag(d, p.id); if (c === "K") { r.krank++; continue; }
-    r.tage++; if (c[0] === "N") r.dienste++; if (c !== "U") r.setzen.push([d, "U"]);
-  }
-  if (alt) for (const d = new Date(alt.a); d <= alt.b; d.setDate(d.getDate() + 1)) if (eintrag(d, p.id) === "U" && !(von && d >= von && d <= bis)) r.setzen.push([new Date(d), ""]);
-  return r;
-}
-// Auf einer Kopie ausprobieren, damit die Vorschau genau das zeigt, was danach gilt
-function urlaubProbe(p, aend, fn) { const echt = D.plan; D.plan = JSON.parse(JSON.stringify(echt)); try { for (const [d, c] of aend.setzen) setzen(d, p.id, c); return fn(); } finally { D.plan = echt; } }
-const anzahl = (n, eins, viele) => n + " " + (n === 1 ? eins : viele);
-function urlaubDialog(pid, alt) {
-  const h = iso(new Date()), start = alt ? iso(alt.a) : jahr + "" === h.slice(0, 4) ? h : jahr + "-01-01";
-  dialog(`<div class="dlg-kopf"><span>${alt ? esc(person(pid).ruf) + " · Urlaub" : "Urlaub eintragen"}</span><button data-x>✕</button></div>
-    ${alt ? "" : `<label class="feld">Wer<select id="up">${D.personen.filter(p => !beendet(p)).map(p => `<option value="${esc(p.id)}">${esc(p.ruf)}</option>`).join("")}</select></label>`}
-    <div class="zwei"><label class="feld">erster Tag<input type="date" id="uv" value="${start}"></label><label class="feld">letzter Tag<input type="date" id="ub" value="${alt ? iso(alt.b) : start}"></label></div>
-    <div id="uvor" aria-live="polite"></div>
-    ${alt ? `<div class="menue"><button id="uw">🗑 Urlaub zurücknehmen</button></div>` : ""}
-    <div class="dlg-fuss"><button data-x>Abbrechen</button><button class="haupt" id="uok">${alt ? "Ändern" : "Eintragen"}</button></div>`, (el, zu) => {
-    const q = s => el.querySelector(s), wer = () => person(alt ? pid : q("#up").value); let aend = null;
-    function vorschau() {
-      const v = q("#uv").value, b = q("#ub").value, p = wer(), zeige = (art, t) => `<div class="hinweis ${art}">${esc(t)}</div>`; aend = null;
-      const von = v && ausIso(v), bis = b && ausIso(b);
-      const fehler = !v || !b ? "Bitte beide Tage eintragen." : b < v ? "Der letzte Tag liegt vor dem ersten." : v.slice(0, 7) < planAb() ? "Der Plan beginnt erst im " + monatText(planAb()) + "." : (bis - von) / 864e5 > 366 ? "Bitte höchstens ein Jahr am Stück." : "";
-      if (!fehler) aend = urlaubAenderungen(p, von, bis, alt);
-      q("#uok").disabled = !aend || !aend.setzen.length || !aend.tage;
-      if (fehler) return q("#uvor").innerHTML = zeige("rot", fehler);
-      q("#uvor").innerHTML = urlaubProbe(p, aend, () => {
-        const n = naechte(von, bis), fehlt = n.filter(d => tagPruefung(d).fehlt.length).length, leer = aend.setzen.filter(x => !x[1]).length;
-        const mit = laeufe(n, d => eintrag(d, p.id) === "U" ? und(D.personen.filter(x => x !== p && eintrag(d, x.id) === "U").map(x => x.ruf)) : "");
-        const rest = [...new Set([von, bis].map(d => d.getFullYear()))].map(y => [y, urlaubJahr(p, y).rest]).filter(x => x[1] !== null);
-        return zeige(aend.tage ? "ok" : "rot", anzahl(aend.tage, "Tag", "Tage") + " Urlaub" + (aend.dienste ? ", " + anzahl(aend.dienste, "Dienst fällt", "Dienste fallen") + " weg" : "") + (leer ? ", " + anzahl(leer, "bisheriger Urlaubstag wird", "bisherige Urlaubstage werden") + " leer" : "") + ".")
-          + (fehlt ? zeige("rot", "Danach fehlt an " + anzahl(fehlt, "Nacht", "Nächten") + " eine Tour.") : "")
-          + mit.map(g => zeige("gelb", "⚠ " + spanne(g.a, g.b) + " gleichzeitig mit " + g.k)).join("")
-          + (aend.krank ? zeige("gelb", anzahl(aend.krank, "Krank-Tag bleibt", "Krank-Tage bleiben") + " stehen.") : "")
-          + (aend.nichtDabei ? zeige("gelb", anzahl(aend.nichtDabei, "Tag", "Tage") + " ausgelassen: " + p.ruf + " ist da nicht dabei.") : "")
-          + rest.map(([y, r]) => r < 0 ? zeige("rot", y + ": " + zuViel(p, r) + ".") : `<p class="klein">${y} danach noch ${anzahl(r, "Tag", "Tage")} frei.</p>`).join("");
-      });
-    }
-    const ausfuehren = (p, a, d, text) => { merken(); for (const [t, c] of a.setzen) setzen(t, p.id, c); speichern(); jahr = d.getFullYear(); monat = d.getMonth(); grenzen(); zeichnen(); toast(text); };
-    el.querySelectorAll("[data-x]").forEach(b => b.onclick = zu);
-    if (!alt) q("#up").onchange = vorschau;
-    q("#uv").onchange = () => { if (!alt && q("#ub").value < q("#uv").value) q("#ub").value = q("#uv").value; vorschau(); }; q("#ub").onchange = vorschau;
-    q("#uok").onclick = () => { vorschau(); if (q("#uok").disabled) return; const p = wer(), a = aend, d = ausIso(q("#uv").value); zu(); ausfuehren(p, a, d, p.ruf + ": " + anzahl(a.tage, "Tag", "Tage") + " Urlaub eingetragen. Rückgängig im Menü."); };
-    if (alt) q("#uw").onclick = () => { const p = wer(); zu();
-      frage(p.ruf + " · Urlaub " + spanne(alt.a, alt.b), "Diese Tage werden leer. Die Dienste, die vorher dort standen, kommen nicht von selbst zurück. Nur direkt nach dem Eintragen holt „Rückgängig“ sie wieder.", [["Urlaub zurücknehmen", () => { const a = urlaubAenderungen(p, null, null, alt); ausfuehren(p, a, alt.a, "Urlaub zurückgenommen. Rückgängig im Menü."); }]]); };
-    vorschau();
-  });
+  document.querySelectorAll("[data-zu]").forEach(b => b.onclick = () => { monat = ausIso(b.dataset.zu).getMonth(); grenzen(); zeichnen(); window.scrollTo(0, 0); });
 }
 // Zum Verschicken: nur die Zeiten, keine Resttage
 function urlaubText(y) {
@@ -360,8 +301,8 @@ function urlaubBild(y) {
 
 /* ---------- Zeichnen ---------- */
 function kopfZeichnen() {
-  const woche = ansicht === "woche", url = ansicht === "urlaub", was = woche ? "Woche" : url ? "Jahr" : "Monat", weiter = n => woche ? wocheBlaettern(n) : url ? (jahr += n, grenzen(), zeichnen()) : blaettern(n);
-  $("#kopf").innerHTML = `<div class="kopf"><button id="vor" aria-label="${was} zurück">‹</button><h1>${woche ? "KW " + kw(wocheAb) + `<small style="display:block;font-size:13px;font-weight:500;color:var(--mut)">${wochenTitel(true).split(" · ")[1]}</small>` : url ? jahr : MONATE[monat] + " " + jahr}</h1><button id="nach" aria-label="${was} vor">›</button>
+  const woche = ansicht === "woche", was = woche ? "Woche" : "Monat", weiter = n => woche ? wocheBlaettern(n) : blaettern(n);
+  $("#kopf").innerHTML = `<div class="kopf"><button id="vor" aria-label="${was} zurück">‹</button><h1>${woche ? "KW " + kw(wocheAb) + `<small style="display:block;font-size:13px;font-weight:500;color:var(--mut)">${wochenTitel(true).split(" · ")[1]}</small>` : MONATE[monat] + " " + jahr}</h1><button id="nach" aria-label="${was} vor">›</button>
     <button id="heute">Heute</button><button id="menue" aria-label="Menü">☰</button></div>
     <div class="reiter ${kollege() ? "" : "fuenf"}">${[["touren", "Touren"], ["woche", "Woche"], ["personen", "Personen"], ["urlaub", "Urlaub"], ["stunden", "Stunden"]].filter(([k]) => !(kollege() && k === "stunden")).map(([k, t]) => `<button data-a="${k}" class="${ansicht === k ? "an" : ""}">${t}</button>`).join("")}</div>`;
   $("#vor").onclick = () => weiter(-1); $("#nach").onclick = () => weiter(1);
@@ -423,7 +364,7 @@ function zeichnen(zuHeute) {
     }
     h += `</tbody></table></div><p class="klein">Tippe auf ein Feld, um es zu ändern. Leer = frei.</p>`;
   } else if (ansicht === "urlaub") {
-    h += urlaubSeite(jahr);
+    h += urlaubSeite(jahr, monat);
   } else {
     for (const v of info.werte) {
       const u = urlaubJahr(v.p, jahr);
@@ -437,7 +378,7 @@ function zeichnen(zuHeute) {
   }
   $("#haupt").innerHTML = h;
   const s = $("#schnellSich"); if (s) s.onclick = sichern;
-  if (ansicht === "urlaub" && !kollege()) urlaubBinden();
+  if (ansicht === "urlaub") urlaubBinden();
   document.querySelectorAll("tr[data-tag]").forEach(tr => tr.onclick = ev => {
     const td = ev.target.closest("td[data-p]"); const d = ausIso(tr.dataset.tag);
     if (td) feldWahl(d, td.dataset.p); else tagDialog(d);
@@ -901,5 +842,5 @@ if (D) grenzen();
 zeichnen(true);
 geteilteDateiHolen();
 if (!CAP() && "serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
-window.DP = { get daten() { return D; }, set daten(v) { D = pruefeDatei(v); speichern(); grenzen(); zeichnen(); }, dateiVerarbeiten, abgleichDatei, unterschiede, monatsWerte, tagPruefung, urlaubJahr, feiertage, monatsBild, monatsText, kontoStand, planBild, planText, kw, wochenTitel, teilAuswahl, tourenAm, tourenIn, abgleichen, eintrag, urlaubImJahr, gleichzeitig, naechte, urlaubAenderungen, urlaubText, urlaubBild, urlaubDialog, spanne };
+window.DP = { get daten() { return D; }, set daten(v) { D = pruefeDatei(v); speichern(); grenzen(); zeichnen(); }, dateiVerarbeiten, abgleichDatei, unterschiede, monatsWerte, tagPruefung, urlaubJahr, feiertage, monatsBild, monatsText, kontoStand, planBild, planText, kw, wochenTitel, teilAuswahl, tourenAm, tourenIn, abgleichen, eintrag, urlaubImJahr, gleichzeitig, naechte, urlaubText, urlaubBild, spanne };
 </script></body></html>
