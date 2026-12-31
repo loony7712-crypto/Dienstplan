@@ -38,7 +38,9 @@ tr.frei td{background:var(--frei);color:var(--mut)}tr.fei td{background:var(--fe
 td.c{border-left:2px solid var(--bg)}
 .T1{background:var(--t1)!important}.T12{background:var(--t12)!important}.T8{background:var(--t8)!important}.T5{background:var(--t5)!important}
 .U{background:#fff!important;color:#00796b;font-weight:700;box-shadow:inset 0 0 0 2px #5bc0be}.K{background:var(--k)!important;color:#fff}.F{color:var(--mut)}
+.Tn{background:#d9dee6!important}.keine{color:var(--mut)}
 .fehlt{background:var(--rotbg)!important;color:var(--rot);font-weight:700}.doppelt{outline:2px solid var(--rot);outline-offset:-2px}
+.viele td.c,.viele th{font-size:13px}.viele th{white-space:normal;overflow-wrap:anywhere}.breit{overflow-x:auto}.breit table{min-width:var(--mb)}.breit th{top:0}.breit td.dat,.breit th:first-child{position:sticky;left:0;z-index:6}
 .pname{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;border-radius:8px;padding:2px 6px;color:var(--ink)}
 .punkt{display:inline-block;width:14px;height:14px;border-radius:50%;margin-right:6px;vertical-align:-2px;border:1px solid rgba(0,0,0,.15)}
 .karte{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:8px}
@@ -59,7 +61,8 @@ th small.kz{display:block;font-size:11px;font-weight:700;color:var(--ink);letter
 .codes{display:flex;gap:5px;flex-wrap:wrap}.codes button{flex:1;min-width:52px;min-height:44px;padding:4px;font-size:16px;font-weight:600}
 .codes button.an{border:3px solid var(--ink)}
 .feld{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--mut);margin-bottom:10px}
-.zwei{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.zwei{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;align-items:end}.zwei input{width:100%;min-width:0;box-sizing:border-box}
+.haken{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px}.haken label{display:flex;gap:8px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:10px;min-height:46px}.haken input{width:22px;height:22px;flex:none}
 .menue{display:flex;flex-direction:column;gap:8px}.menue button{text-align:left}
 .status{font-size:15px;border-radius:10px;padding:8px 10px;margin:4px 0 10px}
 .leer{text-align:center;padding:40px 16px}.leer button{margin-top:12px;width:100%}
@@ -77,7 +80,7 @@ th small.kz{display:block;font-size:11px;font-weight:700;color:var(--ink);letter
 const SPEICHER = "mein-dienstplan";
 const MONATE = ["Januar","Februar","März","April","Mai","Juni","Juli","August","September","Oktober","November","Dezember"];
 const WT = ["So","Mo","Di","Mi","Do","Fr","Sa"];
-const TOUREN = [1, 5, 8, 12];
+const STANDARD_TOUREN = [1, 5, 8, 12]; // gelten, solange in den Daten keine eigenen Touren stehen (Spec 007)
 // Eigene Farbe je Person (in den Einstellungen änderbar); ohne Eintrag der Reihe nach aus dieser Liste
 const FARBEN = ["#8ecae6", "#b5e48c", "#ffcf70", "#f4a6c6", "#c9b6e4", "#9be3d0", "#f7a072"];
 const farbe = p => p.farbe || FARBEN[D.personen.indexOf(p) % FARBEN.length];
@@ -123,11 +126,13 @@ function pruefeDatei(o) {
   if (!o || o.format !== "mein-dienstplan" || !Array.isArray(o.personen) || typeof o.plan !== "object") throw new Error("Das ist keine Dienstplan-Datei.");
   o.einstellungen = o.einstellungen || {}; o.einstellungen.grenze = o.einstellungen.grenze ?? 8; o.einstellungen.stundenNacht = o.einstellungen.stundenNacht ?? 8;
   if (!o.einstellungen.start) o.einstellungen.start = Object.keys(o.plan).sort()[0].slice(0, 7);
+  if (!Array.isArray(o.einstellungen.touren)) delete o.einstellungen.touren;
   return o;
 }
 function merken() { rueck.push(JSON.stringify({ plan: D.plan, personen: D.personen, einstellungen: D.einstellungen })); if (rueck.length > 40) rueck.shift(); }
 function rueckgaengig() { if (!rueck.length) return toast("Nichts zum Rückgängigmachen."); const a = JSON.parse(rueck.pop()); Object.assign(D, a); speichern(); zeichnen(); toast("Letzte Änderung zurückgenommen."); }
-const eintrag = (d, pid) => (D.plan[iso(d)] || {})[pid] || "";
+// Einträge außerhalb der Zeit, in der jemand dabei ist (p.ab/p.bis), bleiben gespeichert, zählen aber nirgends
+const eintrag = (d, pid) => { const c = (D.plan[iso(d)] || {})[pid]; if (!c) return ""; const p = person(pid); return p && aktiv(p, d.getFullYear(), d.getMonth()) ? c : ""; };
 function setzen(d, pid, code) {
   const k = iso(d); const e = D.plan[k] || (D.plan[k] = {});
   if (code) e[pid] = code; else delete e[pid];
@@ -137,21 +142,31 @@ const person = id => D.personen.find(p => p.id === id);
 const kollege = () => !!D && D.rolle === "kollege";
 // Spec 005: festes Auto (Kennzeichen) je Tour, steht in den Einstellungen
 const auto = t => ((D.einstellungen.autos || {})[t] || "").trim();
-const VERSION = 10;
-// Ausgeschiedene Personen (p.bis = "JJJJ-MM") erscheinen nur bis zu diesem Monat
-const aktiv = (p, y, m) => !p.bis || (y + "-" + pad(m + 1)) <= p.bis;
+const VERSION = 11;
+// Fahrer sind von p.ab bis p.bis dabei (beides "JJJJ-MM" und freiwillig), immer für ganze Monate
+const aktiv = (p, y, m) => { const k = y + "-" + pad(m + 1); return (!p.ab || k >= p.ab) && (!p.bis || k <= p.bis); };
+const beendet = p => !!p.bis && p.bis < iso(new Date()).slice(0, 7);
+// Spec 007: Touren mit Tagesdatum ab/bis (freiwillig). Eine wieder aufgenommene Tour hat zwei Einträge mit derselben Nummer.
+const tourListe = () => (D.einstellungen.touren || STANDARD_TOUREN.map(nr => ({ nr }))).filter(e => e && Number.isInteger(e.nr) && e.nr > 0);
+const tourNummern = liste => [...new Set(liste.map(e => e.nr))].sort((a, b) => a - b);
+const tourenAm = d => { const t = iso(d); return tourNummern(tourListe().filter(e => (!e.ab || t >= e.ab) && (!e.bis || t <= e.bis))); };
+const tourenAktuell = () => { const h = iso(new Date()); return tourNummern(tourListe().filter(e => !e.bis || e.bis >= h)); }; // fährt noch oder fängt erst an
+// Spalten für einen Zeitraum: alle Touren, die darin fahren, und solche, auf denen trotzdem noch jemand steht
+const tourenIn = tage => [...new Set(tage.flatMap(d => [...tourenAm(d), ...tagPruefung(d).ohne]))].sort((a, b) => a - b);
 const leute = (y, m) => D.personen.filter(p => aktiv(p, y, m));
-const autoZeile = () => TOUREN.filter(auto).map(t => "T" + t + " " + auto(t)).join(" · ");
+const autoZeile = touren => touren.filter(auto).map(t => "T" + t + " " + auto(t)).join(" · ");
 function tourVon(p, code) { if (!code || code[0] !== "N") return 0; return (p.touren || {})[code] || 0; }
-function klasse(p, code) { if (!code) return "F"; if (code === "U" || code === "K" || code === "F") return code; const t = tourVon(p, code); return t ? "T" + t : ""; }
+function klasse(p, code) { if (!code) return "F"; if (code === "U" || code === "K" || code === "F") return code; const t = tourVon(p, code); return t ? (STANDARD_TOUREN.includes(t) ? "T" + t : "Tn") : ""; }
 
 /* ---------- Rechnen ---------- */
 function tagPruefung(d) {
-  const z = { 1: [], 5: [], 8: [], 12: [] };
+  const z = {}, am = tourenAm(d); for (const t of [...tourNummern(tourListe()), ...am]) z[t] = [];
   for (const p of D.personen) { const t = tourVon(p, eintrag(d, p.id)); if (t && z[t]) z[t].push(p); }
-  if (!dienstnacht(d)) return { z, fehlt: [], doppelt: [] };
-  return { z, fehlt: TOUREN.filter(t => z[t].length === 0), doppelt: TOUREN.filter(t => z[t].length > 1) };
+  if (!dienstnacht(d)) return { z, am, fehlt: [], doppelt: [], ohne: [] };
+  // ohne = jemand ist eingeteilt, aber die Tour fährt an diesem Tag nicht
+  return { z, am, fehlt: am.filter(t => z[t].length === 0), doppelt: am.filter(t => z[t].length > 1), ohne: Object.keys(z).map(Number).filter(t => z[t].length && !am.includes(t)) };
 }
+const tagFalsch = t => t.fehlt.length || t.doppelt.length || t.ohne.length;
 function monatsWerte(y, m) {
   const tage = tageImMonat(y, m), hn = D.einstellungen.stundenNacht;
   const werk = tage.filter(werktag).length;
@@ -166,6 +181,7 @@ function monatsListe(bisY, bisM) { const [sy, sm] = D.einstellungen.start.split(
 function kontoStand(p, y, m) {
   let s = p.kontoStart || 0; const hn = D.einstellungen.stundenNacht;
   for (const [yy, mm] of monatsListe(y, m)) {
+    if (!aktiv(p, yy, mm)) continue;
     const tage = tageImMonat(yy, mm), proTag = p.std / 5; let ist = 0;
     for (const d of tage) { const c = eintrag(d, p.id); if (c && c[0] === "N") ist += hn; else if ((c === "U" || c === "K") && werktag(d)) ist += proTag; }
     s += ist - tage.filter(werktag).length * proTag;
@@ -182,12 +198,14 @@ function urlaubJahr(p, y) {
   }
   return { genommen: gen, rest: angegeben ? rest : null };
 }
+function tourWarnung(tage) {
+  let fehlt = 0, doppelt = 0, ohne = 0; const w = [], n = (z, t) => { if (z) w.push(z + (z === 1 ? " Nacht: " : " Nächte: ") + t); };
+  for (const d of tage) { const t = tagPruefung(d); if (t.fehlt.length) fehlt++; if (t.doppelt.length) doppelt++; if (t.ohne.length) ohne++; }
+  n(fehlt, "Tour fehlt"); n(doppelt, "Tour doppelt"); n(ohne, "eingeteilt, obwohl die Tour nicht fährt");
+  return { w, fehlt, doppelt };
+}
 function warnungen(y, m) {
-  const tage = tageImMonat(y, m); let fehlt = 0, doppelt = 0;
-  for (const d of tage) { const t = tagPruefung(d); if (t.fehlt.length) fehlt++; if (t.doppelt.length) doppelt++; }
-  const w = [];
-  if (fehlt) w.push(fehlt + (fehlt === 1 ? " Nacht: Tour fehlt" : " Nächte: Tour fehlt"));
-  if (doppelt) w.push(doppelt + (doppelt === 1 ? " Nacht: Tour doppelt" : " Nächte: Tour doppelt"));
+  const { w, fehlt, doppelt } = tourWarnung(tageImMonat(y, m));
   const werte = kollege() ? [] : monatsWerte(y, m);
   for (const v of werte) { if (v.p.konto && v.konto > D.einstellungen.grenze) w.push(v.p.ruf + " Konto " + zahl(v.konto) + " Std."); const u = urlaubJahr(v.p, y); if (u.rest !== null && u.rest < 0) w.push(v.p.ruf + ": Urlaub " + (-u.rest) + " Tage zu viel"); }
   return { w, fehlt, doppelt, werte };
@@ -207,8 +225,6 @@ function wocheBlaettern(n) {
   if (iso(ende).slice(0, 7) < s) return toast("Früher gibt es keinen Plan.");
   wocheSetzen(neu); zeichnen();
 }
-function wochenWarnung(tage) { let f = 0, dp = 0; for (const d of tage) { const t = tagPruefung(d); if (t.fehlt.length) f++; if (t.doppelt.length) dp++; }
-  const w = []; if (f) w.push(f + (f === 1 ? " Nacht: Tour fehlt" : " Nächte: Tour fehlt")); if (dp) w.push(dp + (dp === 1 ? " Nacht: Tour doppelt" : " Nächte: Tour doppelt")); return { w }; }
 
 /* ---------- Zeichnen ---------- */
 function kopfZeichnen() {
@@ -234,41 +250,45 @@ function hinweisLeiste(info) {
   else h += `<div class="hinweis ok">✓ Plan stimmt.</div>`;
   return h;
 }
+// Ab 5 Spalten kleinere Schrift, ab 7 seitlich schieben
+const tabelleAuf = n => `<div class="${n > 6 ? "breit" : ""} ${n > 4 ? "viele" : ""}" style="--mb:${80 + n * 56}px"><table>`;
 function zeichnen(zuHeute) {
   if (!D) return startSeite();
   if (kollege() && ansicht === "stunden") ansicht = "touren";
   kopfZeichnen();
   if (ansicht === "woche" && !wocheAb) wocheSetzen(new Date());
   const tage = ansicht === "woche" ? wochenTage() : tageImMonat(jahr, monat);
-  const info = ansicht === "woche" ? wochenWarnung(tage) : warnungen(jahr, monat);
+  const info = ansicht === "woche" ? tourWarnung(tage) : warnungen(jahr, monat);
   let h = hinweisLeiste(info);
   const heute = iso(new Date());
   if (ansicht === "touren" || ansicht === "woche") {
-    h += `<table><thead><tr><th style="width:80px">Tag</th>${TOUREN.map(t => `<th>Tour ${t}${auto(t) ? `<small class="kz">${esc(auto(t))}</small>` : ""}</th>`).join("")}</tr></thead><tbody>`;
+    const sp = tourenIn(tage);
+    h += tabelleAuf(sp.length) + `<thead><tr><th style="width:80px">Tag</th>${sp.map(t => `<th>Tour ${t}${auto(t) ? `<small class="kz">${esc(auto(t))}</small>` : ""}</th>`).join("")}${sp.length ? "" : "<th>Keine Tour</th>"}</tr></thead><tbody>`;
     for (const d of tage) {
       const f = feiertag(d), dn = dienstnacht(d), t = tagPruefung(d);
       const abw = D.personen.filter(p => ["U", "K"].includes(eintrag(d, p.id))).map(p => eintrag(d, p.id) + " " + p.ruf);
-      const kl = ["zeile", iso(d) === heute ? "heute" : "", !dn ? (f ? "fei" : "frei") : "", t.fehlt.length || t.doppelt.length ? "falsch" : ""].join(" ");
+      const kl = ["zeile", iso(d) === heute ? "heute" : "", !dn ? (f ? "fei" : "frei") : "", tagFalsch(t) ? "falsch" : ""].join(" ");
       h += `<tr class="${kl}" data-tag="${iso(d)}"><td class="dat">${WT[d.getDay()]} ${kurzDat(d)}${abw.length ? `<small>${esc(abw.join(", "))}</small>` : ""}</td>`;
-      if (!dn) h += `<td colspan="4">${esc(f || "frei")}${TOUREN.some(x => t.z[x].length) ? " · " + TOUREN.filter(x => t.z[x].length).map(x => "T" + x + " " + t.z[x].map(p => p.ruf).join("/")).join(", ") : ""}</td>`;
-      else for (const x of TOUREN) { const l = t.z[x];
+      if (!dn) h += `<td colspan="${sp.length || 1}">${esc(f || "frei")}${Object.keys(t.z).some(x => t.z[x].length) ? " · " + Object.keys(t.z).filter(x => t.z[x].length).map(x => "T" + x + " " + t.z[x].map(p => p.ruf).join("/")).join(", ") : ""}</td>`;
+      else if (!sp.length) h += `<td class="keine">–</td>`;
+      else for (const x of sp) { const l = t.z[x], faehrt = t.am.includes(x);
         const bg = l.length === 1 ? farbe(l[0]) : l.length > 1 ? `linear-gradient(90deg,${l.map(farbe).join(",")})` : "";
-        h += `<td class="c ${l.length ? "" : "fehlt"} ${l.length > 1 ? "doppelt" : ""}" ${bg ? `style="background:${bg}"` : ""}>${l.length ? esc(l.map(p => p.ruf).join("/")) : "fehlt"}</td>`; }
+        h += `<td class="c ${l.length ? "" : faehrt ? "fehlt" : "keine"} ${l.length > 1 || (l.length && !faehrt) ? "doppelt" : ""}" ${bg ? `style="background:${bg}"` : ""}>${l.length ? esc(l.map(p => p.ruf).join("/")) : faehrt ? "fehlt" : "–"}</td>`; }
       h += `</tr>`;
     }
-    h += `</tbody></table><p class="klein">Tippe auf einen Tag, um ihn zu ändern.</p>`;
+    h += `</tbody></table></div><p class="klein">Tippe auf einen Tag, um ihn zu ändern.</p>`;
   } else if (ansicht === "personen") {
     const lp = leute(jahr, monat);
-    h += `<table><thead><tr><th style="width:80px">Tag</th>${lp.map(p => `<th><span class="pname" style="background:${farbe(p)}">${esc(p.ruf)}</span></th>`).join("")}</tr></thead><tbody>`;
+    h += tabelleAuf(lp.length) + `<thead><tr><th style="width:80px">Tag</th>${lp.map(p => `<th><span class="pname" style="background:${farbe(p)}">${esc(p.ruf)}</span></th>`).join("")}</tr></thead><tbody>`;
     for (const d of tage) {
       const f = feiertag(d), dn = dienstnacht(d), t = tagPruefung(d);
-      const kl = ["zeile", iso(d) === heute ? "heute" : "", !dn ? (f ? "fei" : "frei") : "", t.fehlt.length || t.doppelt.length ? "falsch" : ""].join(" ");
+      const kl = ["zeile", iso(d) === heute ? "heute" : "", !dn ? (f ? "fei" : "frei") : "", tagFalsch(t) ? "falsch" : ""].join(" ");
       h += `<tr class="${kl}" data-tag="${iso(d)}"><td class="dat">${WT[d.getDay()]} ${kurzDat(d)}${f ? `<small>${esc(f)}</small>` : ""}</td>`;
       for (const p of lp) { const c = eintrag(d, p.id), dienst = c && c[0] === "N";
         h += `<td class="c ${dienst ? "" : dn || c ? klasse(p, c) : ""}" ${dienst ? `style="background:${farbe(p)}"` : ""} data-p="${p.id}">${esc(c || (dn ? "–" : ""))}</td>`; }
       h += `</tr>`;
     }
-    h += `</tbody></table><p class="klein">Tippe auf ein Feld, um es zu ändern. Leer = frei.</p>`;
+    h += `</tbody></table></div><p class="klein">Tippe auf ein Feld, um es zu ändern. Leer = frei.</p>`;
   } else {
     for (const v of info.werte) {
       const u = urlaubJahr(v.p, jahr);
@@ -306,16 +326,19 @@ function dialog(html, nachOeffnen) {
   function zu() { bg.remove(); zeichnen(); }
   if (nachOeffnen) nachOeffnen(bg.querySelector(".dlg"), zu); return zu;
 }
+// Kürzel zur Auswahl: ohne Touren, die an diesem Tag nicht fahren (ein schon gesetztes bleibt sichtbar)
+const codesAm = (p, d) => { const am = tourenAm(d), c = eintrag(d, p.id); return p.codes.filter(x => { const t = tourVon(p, x); return !t || am.includes(t) || x === c; }); };
 function codeKnoepfe(p, d, wahl) {
   const c = eintrag(d, p.id);
-  return `<div class="codes">${p.codes.map(x => `<button data-c="${x}" class="${klasse(p, x)} ${c === x ? "an" : ""}">${x}</button>`).join("")}<button data-c="" class="${!c ? "an" : ""}">leer</button></div>`;
+  return `<div class="codes">${codesAm(p, d).map(x => `<button data-c="${x}" class="${klasse(p, x)} ${c === x ? "an" : ""}">${x}</button>`).join("")}<button data-c="" class="${!c ? "an" : ""}">leer</button></div>`;
 }
 function tagStatus(d) {
   if (!dienstnacht(d)) return `<div class="status" style="background:var(--frei)">${esc(feiertag(d) || "Sonntag")}: keine Dienstnacht</div>`;
   const t = tagPruefung(d);
-  const autos = autoZeile() ? `<div class="klein" style="margin:-4px 0 8px">🚐 ${esc(autoZeile())}</div>` : "";
-  if (!t.fehlt.length && !t.doppelt.length) return `<div class="status" style="background:var(--okbg);color:var(--ok)">✓ Alle 4 Touren besetzt</div>` + autos;
-  return `<div class="status" style="background:var(--rotbg);color:var(--rot)">${t.fehlt.length ? "Fehlt: Tour " + t.fehlt.join(", ") + ". " : ""}${t.doppelt.length ? "Doppelt: Tour " + t.doppelt.join(", ") + "." : ""}</div>` + autos;
+  const az = autoZeile(t.am), autos = az ? `<div class="klein" style="margin:-4px 0 8px">🚐 ${esc(az)}</div>` : "";
+  if (!t.am.length && !t.ohne.length) return `<div class="status" style="background:var(--frei)">An diesem Tag fährt keine Tour.</div>`;
+  if (!tagFalsch(t)) return `<div class="status" style="background:var(--okbg);color:var(--ok)">✓ ${t.am.length === 1 ? "Tour " + t.am[0] : "Alle " + t.am.length + " Touren"} besetzt</div>` + autos;
+  return `<div class="status" style="background:var(--rotbg);color:var(--rot)">${t.fehlt.length ? "Fehlt: Tour " + t.fehlt.join(", ") + ". " : ""}${t.doppelt.length ? "Doppelt: Tour " + t.doppelt.join(", ") + ". " : ""}${t.ohne.length ? "Fährt an diesem Tag nicht: Tour " + t.ohne.join(", ") + "." : ""}</div>` + autos;
 }
 function tagDialog(d) {
   const inhalt = () => `<div class="dlg-kopf"><button data-n="-1">‹</button><span>${WT[d.getDay()]} ${kurzDat(d)}${d.getFullYear()}</span><button data-n="1">›</button><button data-x>✕</button></div>${tagStatus(d)}
@@ -335,7 +358,7 @@ function tagDialog(d) {
 function feldWahl(d, pid) {
   const p = person(pid);
   dialog(`<div class="dlg-kopf"><span>${esc(p.ruf)} · ${WT[d.getDay()]} ${kurzDat(d)}</span><button data-x>✕</button></div><div id="st">${tagStatus(d)}</div>${codeKnoepfe(p, d)}
-    <p class="klein">${p.codes.filter(c => c[0] === "N").map(c => c + " = Tour " + tourVon(p, c)).join(" · ")}</p>`, (el, zu) => {
+    <p class="klein">${codesAm(p, d).filter(c => c[0] === "N").map(c => c + " = Tour " + tourVon(p, c)).join(" · ")}</p>`, (el, zu) => {
     el.querySelector("[data-x]").onclick = zu;
     el.querySelectorAll("button[data-c]").forEach(b => b.onclick = () => { merken(); setzen(d, pid, b.dataset.c); speichern(); zu(); });
   });
@@ -343,7 +366,7 @@ function feldWahl(d, pid) {
 function zeitraumDialog() {
   const h = iso(new Date());
   dialog(`<div class="dlg-kopf"><span>Zeitraum eintragen</span><button data-x>✕</button></div>
-    <label class="feld">Person<select id="zp">${D.personen.filter(p => !p.bis).map(p => `<option value="${p.id}">${esc(p.ruf)} (${esc(p.name)})</option>`).join("")}</select></label>
+    <label class="feld">Person<select id="zp">${D.personen.filter(p => !beendet(p)).map(p => `<option value="${p.id}">${esc(p.ruf)} (${esc(p.name)})</option>`).join("")}</select></label>
     <div class="zwei"><label class="feld">von<input type="date" id="zv" value="${h}"></label><label class="feld">bis<input type="date" id="zb" value="${h}"></label></div>
     <label class="feld">Eintrag<select id="zc"></select></label>
     <label class="klein" style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><input type="checkbox" id="zs" checked style="width:auto"> Sonntage und Feiertage auslassen</label>
@@ -354,22 +377,22 @@ function zeitraumDialog() {
     el.querySelector("#zok").onclick = () => {
       const v = el.querySelector("#zv").value, b = el.querySelector("#zb").value, pid = el.querySelector("#zp").value, c = el.querySelector("#zc").value, aus = el.querySelector("#zs").checked;
       if (!v || !b || b < v) return toast("Bitte von und bis prüfen.");
-      merken(); let n = 0;
-      for (let d = ausIso(v); iso(d) <= b; d.setDate(d.getDate() + 1)) { if (aus && !dienstnacht(d)) continue; setzen(new Date(d), pid, c); n++; }
-      speichern(); const d0 = ausIso(v); jahr = d0.getFullYear(); monat = d0.getMonth(); zu(); toast(n + " Tage eingetragen.");
+      merken(); let n = 0, weg = 0; const p = person(pid), t = tourVon(p, c);
+      for (let d = ausIso(v); iso(d) <= b; d.setDate(d.getDate() + 1)) { if (aus && !dienstnacht(d)) continue; if (!aktiv(p, d.getFullYear(), d.getMonth()) || (t && !tourenAm(d).includes(t))) { weg++; continue; } setzen(new Date(d), pid, c); n++; }
+      speichern(); const d0 = ausIso(v); jahr = d0.getFullYear(); monat = d0.getMonth(); zu(); toast(n + " Tage eingetragen." + (weg ? " " + weg + " ausgelassen: " + p.ruf + " ist da nicht dabei oder die Tour fährt nicht." : ""));
     };
   });
 }
 function einstellungenDialog() {
   const sy = Number(D.einstellungen.start.slice(0, 4)), jahre = []; for (let j = sy; j <= Math.max(new Date().getFullYear() + 1, jahr); j++) jahre.push(j);
   dialog(`<div class="dlg-kopf"><span>Einstellungen</span><button data-x>✕</button></div>
-    ${D.personen.filter(p => !p.bis).map(p => `<div class="karte" data-p="${p.id}"><h3><span>${esc(p.ruf)}</span><span class="klein">${p.codes.join(", ")}</span></h3>
+    ${D.personen.filter(p => !beendet(p)).map(p => `<div class="karte" data-p="${p.id}"><h3><span>${esc(p.ruf)}</span><span class="klein">${p.codes.join(", ")}</span></h3>
       <div class="zwei"><label class="feld">Name<input data-f="name" value="${esc(p.name)}"></label><label class="feld">Rufname (im Plan)<input data-f="ruf" value="${esc(p.ruf)}"></label></div>
       <label class="feld">Farbe im Plan<input data-f="farbe" type="color" value="${farbe(p)}" style="height:46px;padding:4px"></label>
       <div class="zwei"><label class="feld">Wochenstunden<input data-f="std" type="number" inputmode="decimal" value="${p.std}"></label>
       ${p.konto ? `<label class="feld">Konto Start (Std.)<input data-f="kontoStart" type="number" inputmode="decimal" value="${p.kontoStart || 0}"></label>` : `<span></span>`}</div>
       <div class="zwei">${jahre.map(j => `<label class="feld">Urlaubstage ${j}${j === sy ? " (Rest ab Start)" : ""}<input data-u="${j}" type="number" inputmode="numeric" value="${(p.urlaub || {})[j] ?? ""}"></label>`).join("")}</div></div>`).join("")}
-    <div class="karte"><h3><span>🚐 Autos je Tour</span></h3><div class="zwei">${TOUREN.map(t => `<label class="feld">Tour ${t}<input data-auto="${t}" value="${esc(auto(t))}" placeholder="Kennzeichen" autocapitalize="characters"></label>`).join("")}</div></div>
+    <div class="karte"><h3><span>🚐 Autos je Tour</span></h3><div class="zwei">${tourenAktuell().map(t => `<label class="feld">Tour ${t}<input data-auto="${t}" value="${esc(auto(t))}" placeholder="Kennzeichen" autocapitalize="characters"></label>`).join("")}</div></div>
     <label class="feld">Hinweis, wenn das Konto höher ist als (Std.)<input id="grenze" type="number" value="${D.einstellungen.grenze}"></label>
     <div class="dlg-fuss"><button data-x>Abbrechen</button><button class="haupt" id="eok">Speichern</button></div>`, (el, zu) => {
     el.querySelectorAll("[data-x]").forEach(b => b.onclick = zu);
@@ -378,7 +401,7 @@ function einstellungenDialog() {
       el.querySelectorAll(".karte[data-p]").forEach(k => { const p = person(k.dataset.p);
         k.querySelectorAll("[data-f]").forEach(i => { const f = i.dataset.f; p[f] = (f === "std" || f === "kontoStart") ? (Number(String(i.value).replace(",", ".")) || 0) : i.value.trim(); });
         p.urlaub = p.urlaub || {}; k.querySelectorAll("[data-u]").forEach(i => { p.urlaub[i.dataset.u] = i.value === "" ? null : Number(i.value); }); });
-      D.einstellungen.autos = {}; el.querySelectorAll("[data-auto]").forEach(i => { const v = i.value.trim().toUpperCase(); if (v) D.einstellungen.autos[i.dataset.auto] = v; });
+      el.querySelectorAll("[data-auto]").forEach(i => autoSetzen(i.dataset.auto, i.value));
       D.einstellungen.grenze = Number(el.querySelector("#grenze").value) || 0; speichern(); zu(); toast("Gespeichert.");
     };
   });
@@ -386,19 +409,141 @@ function einstellungenDialog() {
 function autosDialog() {
   dialog(`<div class="dlg-kopf"><span>🚐 Autos je Tour</span><button data-x>✕</button></div>
     <p class="klein">Das Kennzeichen steht dann im Tourenplan, im Tagesfenster, im WhatsApp-Bild und im Text.</p>
-    ${TOUREN.map(t => `<label class="feld">Tour ${t}<input data-auto="${t}" value="${esc(auto(t))}" placeholder="z. B. AB-CD 123" autocapitalize="characters"></label>`).join("")}
+    ${tourenAktuell().map(t => `<label class="feld">Tour ${t}<input data-auto="${t}" value="${esc(auto(t))}" placeholder="z. B. AB-CD 123" autocapitalize="characters"></label>`).join("")}
     <div class="dlg-fuss"><button data-x>Abbrechen</button><button class="haupt" id="aok">Speichern</button></div>`, (el, zu) => {
     el.querySelectorAll("[data-x]").forEach(b => b.onclick = zu);
-    el.querySelector("#aok").onclick = () => { merken(); D.einstellungen.autos = {};
-      el.querySelectorAll("[data-auto]").forEach(i => { const v = i.value.trim().toUpperCase(); if (v) D.einstellungen.autos[i.dataset.auto] = v; });
+    el.querySelector("#aok").onclick = () => { merken(); el.querySelectorAll("[data-auto]").forEach(i => autoSetzen(i.dataset.auto, i.value));
       speichern(); zu(); toast("Autos gespeichert."); };
+  });
+}
+function autoSetzen(t, wert) { const a = D.einstellungen.autos = D.einstellungen.autos || {}, v = wert.trim().toUpperCase(); if (v) a[t] = v; else delete a[t]; }
+
+/* ---------- Spec 007: Fahrer und Touren verwalten (nur Planer) ---------- */
+const datum = s => s ? s.split("-").reverse().join(".") : "";
+const monatText = s => MONATE[+s.slice(5, 7) - 1] + " " + s.slice(0, 4);
+const letzterEintrag = nr => tourListe().filter(e => e.nr === nr).sort((a, b) => (a.ab || "") < (b.ab || "") ? -1 : 1).pop();
+// Alle gespeicherten Einträge, auch ruhende: [Tag, Person, Kürzel]
+const alleEintraege = () => Object.keys(D.plan).sort().flatMap(t => Object.entries(D.plan[t]).filter(([, c]) => c).map(([id, c]) => [t, person(id), c])).filter(x => x[1]);
+function frage(titel, text, knoepfe) {
+  dialog(`<div class="dlg-kopf"><span>${esc(titel)}</span></div><p>${esc(text)}</p><div class="menue">${knoepfe.map(([t], i) => `<button data-i="${i}" class="${i ? "" : "haupt"}">${esc(t)}</button>`).join("")}<button data-i="-1">Abbrechen</button></div>`, (el, zu) => {
+    el.querySelectorAll("[data-i]").forEach(b => b.onclick = () => { zu(); const k = knoepfe[b.dataset.i]; if (k) k[1](); }); });
+}
+// Tour bei einem Fahrer an- oder abwählen. Beim Abwählen bleibt p.touren stehen, damit alte Einträge weiter stimmen.
+function tourErlauben(p, nr, an) {
+  p.touren = p.touren || {}; const hat = p.codes.some(c => tourVon(p, c) === nr); if (hat === an) return;
+  if (an) { let c = Object.keys(p.touren).find(x => p.touren[x] === nr) || "N" + nr; while (p.touren[c] && p.touren[c] !== nr) c += "a"; p.touren[c] = nr; p.codes.push(c); }
+  else p.codes = p.codes.filter(c => tourVon(p, c) !== nr);
+  p.codes = [...p.codes.filter(c => c[0] === "N").sort((a, b) => tourVon(p, a) - tourVon(p, b)), ...p.codes.filter(c => c[0] !== "N")];
+}
+const faehrt = (p, nr) => p.codes.some(c => tourVon(p, c) === nr);
+function verwaltung() {
+  const h = iso(new Date()), zeit = (e, f) => [e.ab && e.ab > h.slice(0, e.ab.length) ? "ab " + f(e.ab) : "", e.bis ? "bis " + f(e.bis) : ""].filter(Boolean).join(" ");
+  const fz = p => `<button data-f="${esc(p.id)}"><i class="punkt" style="background:${farbe(p)}"></i><b>${esc(p.ruf)}</b> <span class="klein">${esc([tourNummern(p.codes.map(c => ({ nr: tourVon(p, c) })).filter(e => e.nr)).map(t => "Tour " + t).join(", "), zeit(p, monatText)].filter(Boolean).join(" · "))}</span></button>`;
+  const tz = nr => { const e = letzterEintrag(nr); return `<button data-t="${nr}"><b>Tour ${nr}</b> <span class="klein">${esc([auto(nr), zeit(e, datum)].filter(Boolean).join(" · "))}</span></button>`; };
+  const akt = tourenAktuell(), altT = tourNummern(tourListe()).filter(t => !akt.includes(t)), altF = D.personen.filter(beendet);
+  dialog(`<div class="dlg-kopf"><span>👥 Fahrer und Touren</span><button data-x>✕</button></div>
+    <h3>Fahrer</h3><div class="menue">${D.personen.filter(p => !beendet(p)).map(fz).join("")}<button class="haupt" data-f="">＋ Neuer Fahrer</button></div>
+    <h3>Touren</h3><div class="menue">${akt.map(tz).join("")}<button class="haupt" data-t="">＋ Neue Tour</button></div>
+    ${altF.length || altT.length ? `<h3>Beendet</h3><div class="menue">${altF.map(fz).join("")}${altT.map(tz).join("")}</div>` : ""}
+    <div class="dlg-fuss"><button data-x>Fertig</button></div>`, (el, zu) => {
+    el.querySelectorAll("[data-x]").forEach(b => b.onclick = zu);
+    el.querySelectorAll("[data-f]").forEach(b => b.onclick = () => { zu(); fahrerDialog(b.dataset.f); });
+    el.querySelectorAll("[data-t]").forEach(b => b.onclick = () => { zu(); tourDialog(Number(b.dataset.t)); });
+  });
+}
+function fahrerDialog(id) {
+  const p = id ? person(id) : null, frei = FARBEN.find(f => !D.personen.some(x => farbe(x).toLowerCase() === f)) || "#d0d7e2";
+  const leer = p && D.personen.length > 1 && !alleEintraege().some(x => x[1] === p);
+  dialog(`<div class="dlg-kopf"><span>${p ? esc(p.ruf) : "Neuer Fahrer"}</span><button data-x>✕</button></div>
+    ${p ? `<p class="klein">Name, Farbe, Stunden und Urlaubstage stehen unter ☰ → Einstellungen.</p>` : `<div class="zwei"><label class="feld">Name<input id="fn"></label><label class="feld">Rufname (im Plan)<input id="fr"></label>
+      <label class="feld">Wochenstunden<input id="fs" type="number" inputmode="decimal" value="40"></label><label class="feld">Urlaubstage im ersten Jahr<input id="fu" type="number" inputmode="numeric"></label></div>
+      <label class="feld">Farbe im Plan<input id="fc" type="color" value="${frei}" style="height:46px;padding:4px"></label>`}
+    <div class="klein" style="margin-bottom:4px">Fährt diese Touren:</div>
+    <div class="haken">${tourenAktuell().map(t => `<label><input type="checkbox" data-t="${t}" ${p && faehrt(p, t) ? "checked" : ""}> Tour ${t}</label>`).join("")}</div>
+    <div class="zwei"><label class="feld">Dabei ab Monat${p ? " (leer = von Anfang an)" : ""}<input id="fa" type="month" value="${p ? esc(p.ab || "") : jahr + "-" + pad(monat + 1)}"></label>
+      <label class="feld">Dabei bis Monat (leer = ohne Ende)<input id="fb" type="month" value="${p ? esc(p.bis || "") : ""}"></label></div>
+    <p class="klein">Fahrer zählen immer für ganze Monate. Fängt jemand mitten im Monat an, ist sein Plus in diesem Monat zu niedrig.</p>
+    ${p && beendet(p) ? `<div class="menue"><button id="fw">↩ Wieder aufnehmen</button></div>` : ""}
+    ${leer ? `<div class="menue"><button id="fx">🗑 Ganz entfernen (hat noch keinen Eintrag)</button></div>` : ""}
+    <div class="dlg-fuss"><button data-x>Abbrechen</button><button class="haupt" id="fok">Speichern</button></div>`, (el, zu) => {
+    const q = s => el.querySelector(s), fertig = t => { speichern(); zu(); verwaltung(); toast(t); };
+    el.querySelectorAll("[data-x]").forEach(b => b.onclick = () => { zu(); verwaltung(); });
+    if (q("#fw")) q("#fw").onclick = () => { merken(); delete p.bis; fertig(p.ruf + " ist wieder dabei."); };
+    if (q("#fx")) q("#fx").onclick = () => { merken(); D.personen.forEach(x => x.farbe = farbe(x)); D.personen = D.personen.filter(x => x !== p); fertig(p.ruf + " entfernt. Rückgängig im Menü."); };
+    q("#fok").onclick = () => {
+      const ab = q("#fa").value, bis = q("#fb").value, touren = [...el.querySelectorAll("[data-t]")].map(i => [Number(i.dataset.t), i.checked]);
+      if ([ab, bis].some(x => x && !/^\d{4}-(0[1-9]|1[0-2])$/.test(x))) return toast("Bitte den Monat so eingeben: 2027-03.");
+      if (ab && bis && bis < ab) return toast("„Bis“ liegt vor „ab“. Bitte prüfen.");
+      let ziel = p;
+      if (!p) {
+        const ruf = q("#fr").value.trim() || q("#fn").value.trim();
+        if (!ruf) return toast("Bitte einen Namen eintragen.");
+        if (D.personen.some(x => x.ruf.toLowerCase() === ruf.toLowerCase())) return toast("Den Rufnamen „" + ruf + "“ gibt es schon. Bitte einen anderen nehmen.");
+        if (!ab) return toast("Bitte eintragen, ab welchem Monat.");
+        if (!touren.some(t => t[1])) return toast("Bitte mindestens eine Tour anhaken.");
+        const u = q("#fu").value;
+        ziel = { id: "p" + Date.now().toString(36), name: q("#fn").value.trim() || ruf, ruf, std: Number(q("#fs").value) || 0, konto: false, codes: ["U", "K", "F"], touren: {}, farbe: q("#fc").value, urlaub: u === "" ? {} : { [ab.slice(0, 4)]: Number(u) } };
+      }
+      const los = () => { merken(); if (!p) D.personen.push(ziel);
+        for (const [t, an] of touren) tourErlauben(ziel, t, an);
+        if (ab) ziel.ab = ab; else delete ziel.ab; if (bis) ziel.bis = bis; else delete ziel.bis;
+        speichern(); verwaltung(); toast(p ? "Gespeichert." : ziel.ruf + " ist angelegt."); };
+      // Einträge, die bisher zählen und mit den neuen Grenzen nicht mehr
+      const raus = p ? alleEintraege().filter(([t, x]) => x === p && eintrag(ausIso(t), p.id) && ((ab && t.slice(0, 7) < ab) || (bis && t.slice(0, 7) > bis))) : [];
+      zu();
+      if (!raus.length) return los();
+      const dienste = raus.filter(x => x[2][0] === "N").length;
+      frage(p.ruf, `Außerhalb dieser Zeit stehen noch ${raus.length} Einträge im Plan, davon ${dienste} Dienste (${datum(raus[0][0])} bis ${datum(raus[raus.length - 1][0])}). Sie zählen dann nicht mehr, und die Nächte zeigen „fehlt“. Gelöscht wird nichts.`, [["Trotzdem speichern", los]]);
+    };
+  });
+}
+function tourDialog(nr) {
+  const e = nr ? letzterEintrag(nr) : null, h = iso(new Date()), alt = !!e && !!e.bis && e.bis < h;
+  const leer = e && tourNummern(tourListe()).length > 1 && !alleEintraege().some(([, p, c]) => tourVon(p, c) === nr);
+  const fahrer = D.personen.filter(p => !beendet(p));
+  dialog(`<div class="dlg-kopf"><span>${e ? "Tour " + nr : "Neue Tour"}</span><button data-x>✕</button></div>
+    <div class="zwei">${e ? "" : `<label class="feld">Nummer der Tour<input id="tn" type="number" inputmode="numeric" min="1" max="99"></label>`}<label class="feld">Kennzeichen (freiwillig)<input id="tk" value="${e ? esc(auto(nr)) : ""}" autocapitalize="characters"></label></div>
+    <div class="zwei"><label class="feld">Fährt ab${e ? " (leer = schon immer)" : ""}<input id="ta" type="date" value="${e ? esc(e.ab || "") : h}"></label>
+      <label class="feld">Fährt bis (leer = ohne Ende)<input id="tb" type="date" value="${e ? esc(e.bis || "") : ""}"></label></div>
+    ${alt ? `<div class="karte"><label class="feld">Fährt wieder ab<input id="tw" type="date" value="${h}"></label><button id="tw1">↩ Wieder aufnehmen</button></div>` : `<div class="klein" style="margin-bottom:4px">Wer darf sie fahren?</div>
+    <div class="haken">${fahrer.map(p => `<label><input type="checkbox" data-p="${esc(p.id)}" ${e && faehrt(p, nr) ? "checked" : ""}> ${esc(p.ruf)}</label>`).join("")}</div>`}
+    ${leer ? `<div class="menue"><button id="tx">🗑 Ganz entfernen (hat noch keinen Eintrag)</button></div>` : ""}
+    <div class="dlg-fuss"><button data-x>Abbrechen</button><button class="haupt" id="tok">Speichern</button></div>`, (el, zu) => {
+    const q = s => el.querySelector(s), liste = () => tourListe().map(x => ({ ...x })), fertig = t => { speichern(); zu(); verwaltung(); toast(t); };
+    el.querySelectorAll("[data-x]").forEach(b => b.onclick = () => { zu(); verwaltung(); });
+    if (q("#tw1")) q("#tw1").onclick = () => { const ab = q("#tw").value; if (!ab || ab <= e.bis) return toast("Bitte einen Tag nach dem " + datum(e.bis) + " wählen.");
+      merken(); D.einstellungen.touren = [...liste(), { nr, ab }]; fertig("Tour " + nr + " fährt wieder ab " + datum(ab) + "."); };
+    if (q("#tx")) q("#tx").onclick = () => { merken(); D.einstellungen.touren = liste().filter(x => x.nr !== nr); autoSetzen(nr, "");
+      for (const p of D.personen) { tourErlauben(p, nr, false); for (const c in p.touren) if (p.touren[c] === nr) delete p.touren[c]; }
+      fertig("Tour " + nr + " entfernt. Rückgängig im Menü."); };
+    q("#tok").onclick = () => {
+      const n = nr || Number(q("#tn").value), ab = q("#ta").value, bis = q("#tb").value, kz = q("#tk").value;
+      if (!Number.isInteger(n) || n < 1 || n > 99) return toast("Bitte eine Nummer von 1 bis 99 eintragen.");
+      if (!e && tourListe().some(x => x.nr === n)) return toast("Tour " + n + " gibt es schon." + (tourenAktuell().includes(n) ? "" : " Sie steht unter „Beendet“ und lässt sich dort wieder aufnehmen."));
+      if (!e && !ab) return toast("Bitte eintragen, ab wann die Tour fährt.");
+      if (ab && bis && bis < ab) return toast("„Bis“ liegt vor „ab“. Bitte prüfen.");
+      const neu = liste(), davor = neu.filter(x => x.nr === n && e && x.ab !== e.ab).map(x => x.bis || "").sort().pop();
+      if (davor && (!ab || ab <= davor)) return toast("Die Tour fuhr schon bis " + datum(davor) + ". Bitte einen späteren Tag wählen.");
+      const ziel = e ? neu.find(x => x.nr === n && x.ab === e.ab) : neu[neu.push({ nr: n }) - 1];
+      if (ab) ziel.ab = ab; else delete ziel.ab; if (bis) ziel.bis = bis; else delete ziel.bis;
+      const wahl = [...el.querySelectorAll("[data-p]")].map(i => [person(i.dataset.p), i.checked]);
+      const gilt = t => neu.some(x => x.nr === n && (!x.ab || t >= x.ab) && (!x.bis || t <= x.bis));
+      const los = leeren => () => { merken(); D.einstellungen.touren = neu; autoSetzen(n, kz); for (const [p, an] of wahl) tourErlauben(p, n, an);
+        for (const [t, p] of leeren) setzen(ausIso(t), p.id, "");
+        speichern(); verwaltung(); toast(leeren.length ? leeren.length + " Einträge geleert. Rückgängig im Menü." : e ? "Gespeichert." : "Tour " + n + " ist angelegt."); };
+      const raus = alleEintraege().filter(([t, p, c]) => tourVon(p, c) === n && eintrag(ausIso(t), p.id) && !gilt(t));
+      zu();
+      if (!raus.length) return los([])();
+      const tage = [...new Set(raus.map(x => x[0]))];
+      frage("Tour " + n, `An ${tage.length} ${tage.length === 1 ? "Tag" : "Tagen"} ist noch jemand auf dieser Tour eingeteilt, obwohl sie dann nicht fährt: ${tage.slice(0, 8).map(datum).join(", ")}${tage.length > 8 ? " …" : ""}.`, [["Diese Einträge leeren", los(raus)], ["Stehen lassen (Plan warnt)", los([])]]);
+    };
   });
 }
 function menue() {
   dialog(`<div class="dlg-kopf"><span>Menü</span><button data-x>✕</button></div><div class="menue">
     <button data-m="zeit">📅 Zeitraum eintragen (z. B. Urlaub)</button>
     <button data-m="rueck" ${rueck.length ? "" : "disabled"}>↩ Letzte Änderung rückgängig</button>
-    ${kollege() ? "" : `<button data-m="autos">🚐 Autos je Tour</button>`}
+    ${kollege() ? "" : `<button data-m="fahrer">👥 Fahrer und Touren</button><button data-m="autos">🚐 Autos je Tour</button>`}
     <button data-m="senden">📤 Plan an Kollegen schicken</button>
     <button data-m="empf">📥 Plan von Kollegen laden</button>
     <button data-m="sich">💾 Sicherung speichern (dann „In Drive speichern“ wählen)</button>
@@ -413,7 +558,7 @@ function menue() {
     el.querySelectorAll("[data-m]").forEach(b => b.onclick = () => { const m = b.dataset.m; el.parentElement.remove();
       if (m === "zeit") zeitraumDialog(); else if (m === "rueck") rueckgaengig(); else if (m === "sich") { zeichnen(); sichern(); }
       else if (m === "laden" || m === "empf") { zeichnen(); $("#datei").click(); } else if (m === "einst") einstellungenDialog();
-      else if (m === "senden") { zeichnen(); planSenden(); } else if (m === "autos") autosDialog();
+      else if (m === "senden") { zeichnen(); planSenden(); } else if (m === "autos") autosDialog(); else if (m === "fahrer") verwaltung();
       else if (m === "zurueck") { zeichnen(); if (confirm("Den Stand von vor dem letzten Laden einer Datei zurückholen? Der jetzige Plan wird dadurch ersetzt.")) {
         const alt = localStorage.getItem(SPEICHER + "-vor-laden"); merken(); localStorage.setItem(SPEICHER + "-vor-laden", JSON.stringify(D)); D = JSON.parse(alt); _speichern(); grenzen(); zeichnen(true); toast("Früherer Stand zurückgeholt."); } } else if (m === "ich") { zeichnen(); werBinIch(true); }
       else if (m === "update") { const P = CAP(); if (P && P.Browser) P.Browser.open({ url: APK_URL }); else toast("Im Browser bist du immer auf dem neuesten Stand."); }
@@ -445,21 +590,21 @@ async function teilenDatei(blob, name, titel) {
 }
 function monatsBild(y, m) { return planBild(tageImMonat(y, m), "Nachtschichtplan " + MONATE[m] + " " + y); }
 function planBild(tage, titel) {
-  const mitAuto = TOUREN.some(auto), W = 1080, zh = 46, oben = mitAuto ? 178 : 150, hoehe = oben + tage.length * zh + 70;
+  const touren = tourenIn(tage), n = touren.length, mitAuto = touren.some(auto), W = 1080 + Math.max(0, n - 6) * 140, zh = 46, oben = mitAuto ? 178 : 150, hoehe = oben + tage.length * zh + 70;
   const c = document.createElement("canvas"); c.width = W; c.height = hoehe; const g = c.getContext("2d");
   const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   g.fillStyle = "#ffffff"; g.fillRect(0, 0, W, hoehe);
   g.fillStyle = "#1d2733"; g.font = "bold 46px Arial"; g.fillText(titel, 30, 66, W - 60);
-  const sp = [30, 190, 400, 610, 820, 1050]; // Datum, T1, T5, T8, T12, Ende
-  g.font = "bold 26px Arial"; g.fillStyle = "#5b6575"; g.fillText("Tag", sp[0] + 6, 128); TOUREN.forEach((t, i) => g.fillText("Tour " + t, sp[i + 1] + 12, 128));
-  if (mitAuto) { g.font = "bold 22px Arial"; g.fillStyle = "#1d2733"; TOUREN.forEach((t, i) => g.fillText(auto(t), sp[i + 1] + 12, 158, sp[i + 2] - sp[i + 1] - 20)); }
+  const sp = [30, ...Array.from({ length: n + 1 }, (_, i) => 190 + Math.round(i * (W - 220) / (n || 1)))], ende = W - 30; // Datum, je Tour eine Spalte, Ende
+  g.font = "bold 26px Arial"; g.fillStyle = "#5b6575"; g.fillText("Tag", sp[0] + 6, 128); touren.forEach((t, i) => g.fillText("Tour " + t, sp[i + 1] + 12, 128));
+  if (mitAuto) { g.font = "bold 22px Arial"; g.fillStyle = "#1d2733"; touren.forEach((t, i) => g.fillText(auto(t), sp[i + 1] + 12, 158, sp[i + 2] - sp[i + 1] - 20)); }
   tage.forEach((d, i) => {
     const yy = oben + i * zh, f = feiertag(d), dn = dienstnacht(d), t = tagPruefung(d);
-    g.fillStyle = !dn ? (f ? css("--fei") : css("--frei")) : "#f6f7f9"; g.fillRect(sp[0], yy, sp[5] - sp[0], zh - 4);
+    g.fillStyle = !dn ? (f ? css("--fei") : css("--frei")) : "#f6f7f9"; g.fillRect(sp[0], yy, ende - sp[0], zh - 4);
     g.fillStyle = "#1d2733"; g.font = "bold 26px Arial"; g.fillText(WT[d.getDay()] + " " + kurzDat(d), sp[0] + 8, yy + 31);
     if (!dn) { g.font = "24px Arial"; g.fillStyle = "#5b6575"; g.fillText(f || "frei", sp[1] + 12, yy + 31); }
-    else TOUREN.forEach((x, k) => { const l = t.z[x]; g.fillStyle = l.length ? farbe(l[0]) : css("--rotbg"); g.fillRect(sp[k + 1] + 3, yy, sp[k + 2] - sp[k + 1] - 6, zh - 4);
-      g.fillStyle = l.length ? "#1d2733" : "#c62828"; g.font = (l.length ? "" : "bold ") + "26px Arial"; g.fillText(l.length ? l.map(p => p.ruf).join("/") : "fehlt", sp[k + 1] + 14, yy + 31, sp[k + 2] - sp[k + 1] - 24); });
+    else touren.forEach((x, k) => { const l = t.z[x], da = t.am.includes(x); g.fillStyle = l.length ? farbe(l[0]) : da ? css("--rotbg") : "#f6f7f9"; g.fillRect(sp[k + 1] + 3, yy, sp[k + 2] - sp[k + 1] - 6, zh - 4);
+      g.fillStyle = l.length ? "#1d2733" : da ? "#c62828" : "#5b6575"; g.font = (l.length || !da ? "" : "bold ") + "26px Arial"; g.fillText(l.length ? l.map(p => p.ruf).join("/") : da ? "fehlt" : "–", sp[k + 1] + 14, yy + 31, sp[k + 2] - sp[k + 1] - 24); });
   });
   const ab = []; for (const p of D.personen) { const u = tage.filter(d => eintrag(d, p.id) === "U" && dienstnacht(d)); if (u.length) ab.push(p.ruf + " Urlaub " + bereiche(u)); }
   g.font = "24px Arial"; g.fillStyle = "#5b6575"; g.fillText(ab.length ? ab.join(" · ") : "", 30, hoehe - 30, W - 60);
@@ -482,9 +627,9 @@ async function bildTeilen() {
 }
 function monatsText(y, m) { return planText(tageImMonat(y, m), "Nachtschichtplan " + MONATE[m] + " " + y); }
 function planText(tage, titel) {
-  const z = [titel]; if (autoZeile()) z.push("Autos: " + autoZeile()); z.push("");
+  const touren = tourenIn(tage), az = autoZeile(touren), z = [titel]; if (az) z.push("Autos: " + az); z.push("");
   for (const d of tage) { if (!dienstnacht(d)) continue; const t = tagPruefung(d);
-    z.push(WT[d.getDay()] + " " + kurzDat(d) + " " + TOUREN.map(x => "T" + x + " " + (t.z[x].length ? t.z[x].map(p => p.ruf).join("/") : "fehlt")).join(" · ")); }
+    z.push(WT[d.getDay()] + " " + kurzDat(d) + " " + touren.map(x => "T" + x + " " + (t.z[x].length ? t.z[x].map(p => p.ruf).join("/") : t.am.includes(x) ? "fehlt" : "–")).join(" · ")); }
   const ab = []; for (const p of D.personen) { const u = tage.filter(d => eintrag(d, p.id) === "U" && dienstnacht(d)); if (u.length) ab.push(p.ruf + " Urlaub " + bereiche(u)); }
   if (ab.length) z.push("", ab.join("\n")); return z.join("\n");
 }
@@ -512,9 +657,10 @@ function werBinIch(aendern) {
 }
 // Datei für den Kollegen: nur Plan und Personen ohne Stunden, Konto und Urlaub
 function abgleichDatei() {
-  return { format: "mein-dienstplan", version: 1, art: "abgleich", von: D.ich || "", rolle: kollege() ? "kollege" : "planer", stand: D.letzteAenderung || new Date().toISOString(),
-    einstellungen: { start: D.einstellungen.start, anzeigeAb: D.einstellungen.anzeigeAb, stundenNacht: D.einstellungen.stundenNacht, autos: D.einstellungen.autos || {} },
-    personen: D.personen.map(p => ({ id: p.id, name: p.name, ruf: p.ruf, codes: p.codes, touren: p.touren, farbe: farbe(p), bis: p.bis })), plan: D.plan };
+  return { format: "mein-dienstplan", version: 1, art: "abgleich", app: VERSION, von: D.ich || "", rolle: kollege() ? "kollege" : "planer", stand: D.letzteAenderung || new Date().toISOString(),
+    einstellungen: { start: D.einstellungen.start, anzeigeAb: D.einstellungen.anzeigeAb, stundenNacht: D.einstellungen.stundenNacht, autos: D.einstellungen.autos || {}, touren: D.einstellungen.touren },
+    personen: D.personen.map(p => ({ id: p.id, name: p.name, ruf: p.ruf, codes: p.codes, touren: p.touren, farbe: farbe(p), ab: p.ab, bis: p.bis })),
+    plan: Object.fromEntries(Object.entries(D.plan).map(([t, e]) => [t, Object.fromEntries(Object.entries(e).filter(([id]) => eintrag(ausIso(t), id)))])) };
 }
 async function planSenden() {
   if (!werBinIch()) return toast("Bitte zuerst eintragen, wer du bist.");
@@ -525,17 +671,20 @@ async function planSenden() {
 }
 function unterschiede(fremd, nurFremdeTage) {
   const tage = (nurFremdeTage ? Object.keys(fremd.plan || {}) : [...new Set([...Object.keys(D.plan), ...Object.keys(fremd.plan || {})])]).sort(), u = [];
+  // Nur vergleichen, wo beide Seiten den Fahrer kennen und er dabei ist. Sonst sähe ein fehlender Fahrer wie „alles gelöscht“ aus.
+  const dabei = (p, t) => aktiv(p, +t.slice(0, 4), +t.slice(5, 7) - 1), dort = p => (fremd.personen || []).find(x => x.id === p.id);
   for (const t of tage) for (const p of D.personen) {
+    if (!dabei(p, t) || (!nurFremdeTage && !(dort(p) && dabei(dort(p), t)))) continue;
     const a = (D.plan[t] || {})[p.id] || "", b = ((fremd.plan || {})[t] || {})[p.id] || "";
     if (a !== b) u.push({ t, p, a, b });
   }
   return u;
 }
 function abgleichen(fremd, dateiname) {
-  const neu = !D;
+  const neu = !D; if (!Array.isArray(fremd.einstellungen?.touren) && fremd.einstellungen) delete fremd.einstellungen.touren;
   if (neu) {
     // Erstes Laden beim Kollegen: Plan ohne Stunden anlegen
-    D = { format: "mein-dienstplan", version: 1, rolle: "kollege", einstellungen: { grenze: 8, stundenNacht: fremd.einstellungen?.stundenNacht ?? 8, start: fremd.einstellungen?.start || Object.keys(fremd.plan).sort()[0].slice(0, 7), autos: fremd.einstellungen?.autos || {} },
+    D = { format: "mein-dienstplan", version: 1, rolle: "kollege", einstellungen: { grenze: 8, stundenNacht: fremd.einstellungen?.stundenNacht ?? 8, start: fremd.einstellungen?.start || Object.keys(fremd.plan).sort()[0].slice(0, 7), autos: fremd.einstellungen?.autos || {}, touren: fremd.einstellungen?.touren },
       personen: fremd.personen.map(p => ({ ...p, std: 0, konto: false })), plan: fremd.plan };
     speichern(); werBinIch(); const h = new Date(); jahr = h.getFullYear(); monat = h.getMonth(); grenzen(); zeichnen(true);
     return toast("Plan von " + (fremd.von || "Kollege") + " geladen.");
@@ -545,7 +694,7 @@ function abgleichen(fremd, dateiname) {
     D.personen = fremd.personen.map(p => ({ ...p, std: 0, konto: false }));
     if (fremd.einstellungen?.start) D.einstellungen.start = fremd.einstellungen.start;
     if (fremd.einstellungen?.autos) D.einstellungen.autos = fremd.einstellungen.autos;
-    D.einstellungen.anzeigeAb = fremd.einstellungen?.anzeigeAb;
+    D.einstellungen.anzeigeAb = fremd.einstellungen?.anzeigeAb; D.einstellungen.touren = fremd.einstellungen?.touren;
     _speichern();
   }
   // Nachtrag (z. B. ein früherer Monat): fehlende Personen ergänzen, Anzeige früher beginnen lassen, nur dessen Tage vergleichen
@@ -556,12 +705,13 @@ function abgleichen(fremd, dateiname) {
     _speichern();
   }
   const u = unterschiede(fremd, nachtrag), von = fremd.von || "Kollege";
-  if (!u.length) { zeichnen(); return toast("Kein Unterschied: Dein Plan und der von " + von + " sind gleich."); }
+  const alt = fremd.art === "abgleich" && (fremd.app || 0) < VERSION ? von + " hat noch eine ältere App-Version. Bitte die App dort einmal mit Internet öffnen." : "";
+  if (!u.length) { zeichnen(); return toast("Kein Unterschied: Dein Plan und der von " + von + " sind gleich." + (alt ? " " + alt : "")); }
   const zeile = (x, i) => { const d = ausIso(x.t);
     return `<tr><td><input type="checkbox" data-i="${i}" checked style="width:22px;height:22px"></td><td class="dat" style="width:auto">${WT[d.getDay()]} ${kurzDat(d)}${String(d.getFullYear()).slice(2)}</td>
       <td><span class="pname" style="background:${farbe(x.p)}">${esc(x.p.ruf)}</span></td><td>${esc(x.a || "–")}</td><td><b>${esc(x.b || "–")}</b></td></tr>`; };
   dialog(`<div class="dlg-kopf"><span>Abgleich mit ${esc(von)}</span><button data-x>✕</button></div>
-    <p class="klein">Plan von <b>${esc(von)}</b>, geändert am ${zeitText(fremd.stand)}. Dein Stand: ${zeitText(D.letzteAenderung)}.<br>${u.length} ${u.length === 1 ? "Eintrag ist" : "Einträge sind"} anders:</p>
+    <p class="klein">Plan von <b>${esc(von)}</b>, geändert am ${zeitText(fremd.stand)}. Dein Stand: ${zeitText(D.letzteAenderung)}.<br>${u.length} ${u.length === 1 ? "Eintrag ist" : "Einträge sind"} anders:</p>${alt ? `<div class="hinweis gelb">${esc(alt)}</div>` : ""}
     <table><thead><tr><th style="width:34px;top:0"></th><th style="top:0">Tag</th><th style="top:0">Person</th><th style="top:0">bei dir</th><th style="top:0">bei ${esc(von)}</th></tr></thead><tbody>${u.map(zeile).join("")}</tbody></table>
     <div class="menue" style="margin-top:12px"><button class="haupt" id="aAlle">Alles von ${esc(von)} übernehmen</button>
     <button id="aEinz">Nur angehakte übernehmen</button><button id="aMein">Meinen behalten</button></div>`, (el, zu) => {
@@ -615,5 +765,5 @@ if (D) grenzen();
 zeichnen(true);
 geteilteDateiHolen();
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
-window.DP = { get daten() { return D; }, set daten(v) { D = pruefeDatei(v); speichern(); grenzen(); zeichnen(); }, dateiVerarbeiten, abgleichDatei, unterschiede, monatsWerte, tagPruefung, urlaubJahr, feiertage, monatsBild, monatsText, kontoStand, planBild, planText, kw, wochenTitel, teilAuswahl };
+window.DP = { get daten() { return D; }, set daten(v) { D = pruefeDatei(v); speichern(); grenzen(); zeichnen(); }, dateiVerarbeiten, abgleichDatei, unterschiede, monatsWerte, tagPruefung, urlaubJahr, feiertage, monatsBild, monatsText, kontoStand, planBild, planText, kw, wochenTitel, teilAuswahl, tourenAm, tourenIn, abgleichen, eintrag };
 </script></body></html>
